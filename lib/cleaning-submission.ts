@@ -1,5 +1,5 @@
 export const MAX_PHOTOS_PER_AREA = 5;
-export const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
+export const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
 export const MAX_SUBMISSION_BYTES = 40 * 1024 * 1024;
 export const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 export type CleaningArea = { id: string; name: string; token: string };
@@ -17,6 +17,11 @@ function validImage(bytes: Uint8Array, type: string): boolean {
   return false;
 }
 
+export async function validatePhoto(file: FormDataEntryValue|null, area: string) {
+  if (!file || typeof file === "string" || !file.size || file.size > MAX_PHOTO_BYTES) throw new SubmissionInputError("Each photo for " + area + " must be under 3 MB.");
+  const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  if (!validImage(bytes, file.type)) throw new SubmissionInputError("Use JPG, PNG or WebP photos for " + area + ".");
+}
 /** Validate the entire site checklist before any evidence is written. */
 export async function validateEvidence(form: FormData, activeAreas: CleaningArea[]): Promise<EvidenceGroup[]> {
   const scope = form.get("scope");
@@ -45,7 +50,7 @@ export async function validateEvidence(form: FormData, activeAreas: CleaningArea
     if (entries.length > MAX_PHOTOS_PER_AREA) throw new SubmissionInputError("Add no more than 5 photos for " + area.name + ".");
     const photos: File[] = [];
     for (const file of entries) {
-      if (typeof file === "string" || !file.size || file.size > MAX_PHOTO_BYTES) throw new SubmissionInputError("Each photo for " + area.name + " must be under 8 MB.");
+      if (typeof file === "string" || !file.size || file.size > MAX_PHOTO_BYTES) throw new SubmissionInputError("Each photo for " + area.name + " must be under 3 MB.");
       totalBytes += file.size;
       if (totalBytes > MAX_SUBMISSION_BYTES) throw new SubmissionInputError("The combined photo upload must be under 40 MB. Remove some photos or use smaller images.", 413);
       const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer());

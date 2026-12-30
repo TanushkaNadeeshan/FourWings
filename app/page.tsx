@@ -13,12 +13,12 @@ const empty:Data={sites:[],locations:[],submissions:[],photos:[],team:[]};
 const api="/api/ops";
 const fmt=(n:number)=>new Intl.DateTimeFormat("en-AU",{dateStyle:"medium",timeStyle:"short"}).format(n);
 const photoUrl=(id:string)=>api+"?action=photo&id="+encodeURIComponent(id);
-async function request(url:string,init?:RequestInit){const res=await fetch(url,init);const data:any=await res.json();if(!res.ok)throw Error(data.error||"Something went wrong.");return data}
+async function request(url:string,init?:RequestInit){const res=await fetch(url,init);const data:any=await res.json().catch(()=>({error:res.status===413?"Photo upload is too large. Choose a smaller image.":"The server could not complete the request. Please try again."}));if(!res.ok)throw Error(data.error||"Something went wrong.");return data}
 const Logo=()=> <a className="brand" href="/" aria-label="Four Wings homepage"><span className="brandmark"><img src="/logo.png" alt=""/></span><div><strong>four<span> wings</span></strong><small>CLEANING SERVICES</small></div></a>;
 export default function Page(){const [params,setParams]=useState<URLSearchParams|null>(null);useEffect(()=>setParams(new URLSearchParams(window.location.search)),[]);if(!params)return <div className="loading"><Logo/> Loading…</div>;return params.get("s")?<SubmitPage token={params.get("s")!} location={params.get("l")||""}/>:<Admin/>}
 function Admin(){
  const [session,setSession]=useState<any>(null),[data,setData]=useState<Data>(empty),[loading,setLoading]=useState(true),[err,setErr]=useState(""),[toast,setToast]=useState(""),[tab,setTab]=useState("Overview"),[siteId,setSiteId]=useState(""),[search,setSearch]=useState(""),[filter,setFilter]=useState("all"),[locFilter,setLocFilter]=useState("all"),[archived,setArchived]=useState(false),[modal,setModal]=useState<any>(null),[name,setName]=useState(""),[address,setAddress]=useState(""),[busy,setBusy]=useState(false),[mobile,setMobile]=useState(false);
- const [accountName,setAccountName]=useState(""),[accountEmail,setAccountEmail]=useState(""),[accountPassword,setAccountPassword]=useState(""),[showPassword,setShowPassword]=useState(false);
+ const [accountName,setAccountName]=useState(""),[accountEmail,setAccountEmail]=useState(""),[accountPassword,setAccountPassword]=useState(""),[showPassword,setShowPassword]=useState(false),[setupToken,setSetupToken]=useState("");
  const [adminName,setAdminName]=useState(""),[adminPassword,setAdminPassword]=useState("");
  const refresh=async()=>{setErr("");try{const s=await request(api+"?action=session");setSession(s);if(s.admin)setData(await request(api+"?action=admin"));else setData(empty)}catch(e:any){setErr(e.message)}finally{setLoading(false)}};
  useEffect(()=>{refresh()},[]);
@@ -40,16 +40,17 @@ function Admin(){
  if(loading)return <div className="loading"><Logo/><div className="spinner"/>Loading workspace…</div>;
  const submitAccount=async(e:React.FormEvent)=>{
   e.preventDefault();
-  const r=await act({action:session?.setup?"setup":"login",name:accountName,email:accountEmail,password:accountPassword},session?.setup?"Account created":"Signed in");
-  if(r){setAccountPassword("");setShowPassword(false)}
+  const r=await act({action:session?.setup?"setup":"login",name:accountName,email:accountEmail,password:accountPassword,setupToken},session?.setup?"Account created":"Signed in");
+  if(r){setAccountPassword("");setSetupToken("");setShowPassword(false)}
  };
  const signOut=async()=>{
   const r=await act({action:"logout"},"Signed out");
   if(r){setData(empty);setAccountPassword("");setAccountEmail("");setAccountName("");setTab("Overview");setSiteId("");setShowPassword(false)}
  };
  if(!session?.admin)return <div className="gate"><div className="gatecard account-gate"><Logo/><div className="gateicon"><ShieldCheck size={36}/></div><h1>{session?.setup?"Create your owner account":"Admin sign in"}</h1><p>{session?.setup?"Set up your Four Wings workspace with your own email and password.":"Sign in to your Four Wings account to manage sites and cleaning evidence."}</p>
- {session?.signInAllowed===false?<div className="error">For local testing, open the app on this computer at localhost to sign in.</div>:session?<form className="account-form" onSubmit={submitAccount}>
+ {session?.signInAllowed===false?<div className="error">Use the secure HTTPS address to sign in.</div>:session?.setupRequired&&!session?.setup?<div className="error">The first owner has not been created. Set OWNER_SETUP_TOKEN in your hosting environment and redeploy.</div>:session?<form className="account-form" onSubmit={submitAccount}>
  {session.setup&&<label>Full name<input required autoComplete="name" value={accountName} onChange={e=>setAccountName(e.target.value)} placeholder="Your name" maxLength={120}/></label>}
+ {session.setup&&<label>Owner setup key<input required type="password" autoComplete="off" value={setupToken} onChange={e=>setSetupToken(e.target.value)} placeholder="Your private setup key"/></label>}
  <label>Email address<input required autoComplete="username" type="email" value={accountEmail} onChange={e=>setAccountEmail(e.target.value)} placeholder="you@example.com" maxLength={254}/></label>
  <label>Password<input required autoComplete={session.setup?"new-password":"current-password"} type={showPassword?"text":"password"} value={accountPassword} onChange={e=>setAccountPassword(e.target.value)} minLength={session.setup?12:undefined} maxLength={128} placeholder={session.setup?"At least 12 characters":"Your password"}/></label>
  <label className="show-password"><input type="checkbox" checked={showPassword} onChange={e=>setShowPassword(e.target.checked)}/> Show password</label>
@@ -109,7 +110,7 @@ function AreaEvidence({area,photos,disabled,onChange,onProcessing}:{
      if(blob&&blob.size<file.size)final=new File([blob],file.name.replace(/\.[^.]+$/,"")+".jpg",{type:"image/jpeg"});
      else if(blob&&!PHOTO_TYPES.includes(file.type))final=new File([blob],file.name.replace(/\.[^.]+$/,"")+".jpg",{type:"image/jpeg"});
     }catch{}
-    if(!final.size||final.size>MAX_PHOTO_BYTES||!PHOTO_TYPES.includes(final.type)){setError("Use JPG, PNG or WebP photos under 8 MB.");continue}
+    if(!final.size||final.size>MAX_PHOTO_BYTES||!PHOTO_TYPES.includes(final.type)){setError("Use JPG, PNG or WebP photos under 3 MB.");continue}
     accepted.push({file:final,url:URL.createObjectURL(final)});
    }
    onChange([...photos,...accepted]);
@@ -158,21 +159,33 @@ function SubmitPage({token,location}:{token:string,location:string}){
  const isProcessing=areas.some(area=>processingByArea[area.token]);
  const complete=areas.length>0&&ready===areas.length;
  const canSubmit=complete&&cleaner.trim().length>0&&!isProcessing&&!busy&&totalBytes<=MAX_SUBMISSION_BYTES;
+ const [uploaded,setUploaded]=useState(0);
+ const pendingFinal=useRef<{signature:string,body:any}|null>(null);
  const submit=async(e:React.FormEvent)=>{
   e.preventDefault();
   if(!canSubmit){setErr("Enter your name and add at least one photo for every cleaning location.");return}
   setBusy(true);setErr("");
   try{
-   const form=new FormData();form.append("siteToken",token);
-   form.append("scope",location?"location":"site");
-   if(location)form.append("locationToken",location);
-   form.append("cleaner",cleaner);form.append("notes",notes);
-   for(const area of areas)for(const photo of photosByArea[area.token]??[])form.append("photos:"+area.token,photo.file);
-   const receipt=await request(api,{method:"POST",body:form});
+   const signature=JSON.stringify([cleaner,notes,areas.map(a=>[a.token,(photosByArea[a.token]??[]).map(p=>p.url)])]);
+   let body=pendingFinal.current?.signature===signature?pendingFinal.current.body:null;
+   if(!body){
+    setUploaded(0);
+    const batchId=crypto.randomUUID(),uploads:string[]=[];
+    for(const area of areas)for(const photo of photosByArea[area.token]??[]){
+     const form=new FormData();form.append("action","stage-photo");form.append("siteToken",token);
+     form.append("scope",location?"location":"site");if(location)form.append("locationToken",location);
+     form.append("areaToken",area.token);form.append("batchId",batchId);form.append("photo",photo.file);
+     const result=await request(api,{method:"POST",body:form});uploads.push(result.id);setUploaded(uploads.length);
+    }
+    body={action:"submit-evidence",siteToken:token,scope:location?"location":"site",locationToken:location,cleaner,notes,batchId,uploads};
+    pendingFinal.current={signature,body};
+   }
+   const receipt=await request(api,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+   pendingFinal.current=null;
    setDone(receipt);
    Object.values(photosByArea).flat().forEach(p=>URL.revokeObjectURL(p.url));
    setPhotosByArea({});setProcessingByArea({});
-  }catch(e:any){setErr(e.message)}
+  }catch(e:any){if(e.message?.includes("expired")||e.message?.includes("incomplete"))pendingFinal.current=null;setErr(e.message)}
   finally{setBusy(false)}
  };
  return <div className="submit-shell">
@@ -203,7 +216,7 @@ function SubmitPage({token,location}:{token:string,location:string}){
       {totalBytes>MAX_SUBMISSION_BYTES&&<div className="error" role="alert">The photos total more than 40 MB. Remove some photos or choose smaller images.</div>}
       {err&&<div className="error" role="alert">{err}</div>}
       <div className="submission-summary"><span>{photoCount} {photoCount===1?"photo":"photos"} selected</span><span>{complete?<><Check size={15}/> All locations ready</>:areas.length-ready+" "+(areas.length-ready===1?"location":"locations")+" remaining"}</span></div>
-      <button className="primary full" type="submit" disabled={!canSubmit}><Upload size={20}/>{busy?"Uploading all photos…":location?"Submit photos":"Submit all photos"}</button>
+      <button className="primary full" type="submit" disabled={!canSubmit}><Upload size={20}/>{busy?("Uploading "+uploaded+" of "+photoCount+" photos…"):location?"Submit photos":"Submit all photos"}</button>
      </form>}
     </div>
     <div className="privacy"><ShieldCheck size={17}/> Your photos are only available to authorised administrators.</div>

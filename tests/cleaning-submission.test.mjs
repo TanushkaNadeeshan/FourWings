@@ -49,3 +49,10 @@ test("empty or unrecognized scope is not accepted",async()=>{
   const data=form();data.delete("scope");
   await assert.rejects(validateEvidence(data,areas),/updated photo form/);
 });
+
+test("individual staged photos enforce image signatures and the per-request size limit",async()=>{
+ const {validatePhoto,MAX_PHOTO_BYTES}=await import("../lib/cleaning-submission.ts");
+ await validatePhoto(picture(),"Reception");
+ await assert.rejects(validatePhoto(new File(["invalid"],"photo.png",{type:"image/png"}),"Reception"),/JPG, PNG or WebP/);
+ await assert.rejects(validatePhoto(new File([new Uint8Array(MAX_PHOTO_BYTES+1)],"photo.png",{type:"image/png"}),"Reception"),/3 MB/);
+});

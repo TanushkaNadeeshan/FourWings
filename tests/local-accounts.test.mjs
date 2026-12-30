@@ -22,3 +22,17 @@ test("HTTP sign-in is allowed on loopback, but not ordinary network addresses",(
  assert.equal(canSignIn(new Request("http://192.168.1.1:5173")),false);
  assert.equal(canSignIn(new Request("https://four-wings.example")),true);
 });
+
+test("first owner requires the configured private setup key",async()=>{
+ const {setupAvailable,verifySetupToken}=await import("../lib/local-accounts.ts");
+ const old=process.env.OWNER_SETUP_TOKEN;
+ try{
+  delete process.env.OWNER_SETUP_TOKEN;
+  assert.equal(setupAvailable(),false);
+  assert.equal(verifySetupToken(""),false);
+  process.env.OWNER_SETUP_TOKEN="x".repeat(64);
+  assert.equal(setupAvailable(),true);
+  assert.equal(verifySetupToken("wrong"),false);
+  assert.equal(verifySetupToken("x".repeat(64)),true);
+ }finally{if(old===undefined)delete process.env.OWNER_SETUP_TOKEN;else process.env.OWNER_SETUP_TOKEN=old}
+});

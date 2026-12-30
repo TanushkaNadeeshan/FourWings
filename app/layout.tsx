@@ -5,8 +5,8 @@ export const metadata: Metadata = {
   title: "Four Wings | Cleaning Operations",
   description: "Site cleaning evidence and photo submissions.",
   icons: {
-    icon: "/favicon.png",
-  },
+  icon: "/fourwings-icon.png",
+},
 };
 
 export default function RootLayout({
